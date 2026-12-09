@@ -589,22 +589,6 @@ export default function App() {
             </button>
           </section>
 
-          <div className="tabs-row">
-            {[
-              { id: 'pending', label: 'Pending Requests', count: activePending.length },
-              { id: 'cancelled', label: 'Cancelled', count: cancelledList.length },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                className={`tab-btn ${activeTab === tab.id ? 'active' : ''}`}
-                onClick={() => setActiveTab(tab.id)}
-              >
-                {tab.label}
-                <span className="badge">{tab.count}</span>
-              </button>
-            ))}
-          </div>
-
           <div className="toolbar">
             <div className="search-box">
               <Search size={16} />
@@ -742,15 +726,15 @@ export default function App() {
                       <div className="profile-actions">
                         {activeTab === 'pending' && (
                           <button
-                            className="btn btn-danger"
+                            className="btn btn-danger btn-icon"
                             onClick={(e) => {
                               e.stopPropagation();
                               markSingleCancelled(profile);
                             }}
-                            title="Mark as cancelled and move to Cancelled section"
+                            title="Mark as cancelled"
+                            aria-label={`Mark @${profile.username} as cancelled`}
                           >
-                            <UserMinus size={15} />
-                            Mark as Cancelled
+                            <UserMinus size={17} />
                           </button>
                         )}
 

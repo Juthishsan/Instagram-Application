@@ -174,6 +174,13 @@ code {
   background: var(--danger-hover);
 }
 
+.btn-icon {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 10px;
+}
+
 .btn-ghost {
   color: var(--text-muted);
   padding: 8px 12px;
@@ -794,13 +801,19 @@ code {
   }
 
   .modal-backdrop {
-    padding: 12px;
-    align-items: end;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 0;
   }
 
   .modal {
-    padding: 18px;
-    border-radius: 18px 18px 14px 14px;
+    width: 100%;
+    max-width: 100%;
+    max-height: 88dvh;
+    padding: 20px 18px calc(20px + env(safe-area-inset-bottom, 0px));
+    border-radius: 20px 20px 0 0;
+    border-bottom: none;
   }
 
   .modal-actions {
