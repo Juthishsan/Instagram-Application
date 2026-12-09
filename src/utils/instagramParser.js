@@ -122,39 +122,38 @@ function normalizeItems(items, sourceCategory) {
 }
 
 /**
- * Parses one or more Instagram JSON files and categorizes:
- * - pendingRequests (follow requests sent / pending)
- * - following
- * - followers
+ * Parses one or more Instagram JSON files and extracts pending follow requests.
  */
 export function parseInstagramFiles(filesData) {
   const pendingMap = new Map();
-  const followingMap = new Map();
-  const followersMap = new Map();
   const unrecognizedFiles = [];
 
-  const addAll = (targetMap, list) => {
+  const addAll = (list) => {
     for (const item of list) {
       const key = item.username.toLowerCase();
-      if (!targetMap.has(key)) {
-        targetMap.set(key, item);
+      if (!pendingMap.has(key)) {
+        pendingMap.set(key, item);
       }
     }
   };
 
-  for (const { fileName, data } of filesData) {
-    const lowerName = (fileName || '').toLowerCase();
+  for (const { fileName, data, fromZip } of filesData) {
+    const baseName = (fileName || '').split('/').pop().toLowerCase();
     let matchedAnyKey = false;
 
     if (Array.isArray(data)) {
-      // Top-level array: infer from filename, default to followers if followers in name, else pending
-      matchedAnyKey = true;
-      if (lowerName.includes('follower') && !lowerName.includes('following')) {
-        addAll(followersMap, normalizeItems(data, 'followers'));
-      } else if (lowerName.includes('following')) {
-        addAll(followingMap, normalizeItems(data, 'following'));
-      } else {
-        addAll(pendingMap, normalizeItems(data, 'pending'));
+      const isPendingName =
+        baseName.includes('pending_follow_requests') ||
+        baseName.includes("follow_requests_you've_sent") ||
+        baseName.includes('follow_requests_sent');
+
+      if (isPendingName) {
+        addAll(normalizeItems(data, 'pending'));
+        matchedAnyKey = true;
+      } else if (!fromZip && filesData.length === 1) {
+        // Allow a single manually uploaded custom-named JSON array as pending
+        addAll(normalizeItems(data, 'pending'));
+        matchedAnyKey = true;
       }
     } else if (data && typeof data === 'object') {
       const pendingKeys = [
@@ -165,34 +164,20 @@ export function parseInstagramFiles(filesData) {
       ];
       for (const key of pendingKeys) {
         if (Array.isArray(data[key])) {
-          addAll(pendingMap, normalizeItems(data[key], 'pending'));
+          addAll(normalizeItems(data[key], 'pending'));
           matchedAnyKey = true;
         }
       }
 
-      if (Array.isArray(data.relationships_following)) {
-        addAll(followingMap, normalizeItems(data.relationships_following, 'following'));
-        matchedAnyKey = true;
-      }
-
-      if (Array.isArray(data.relationships_followers)) {
-        addAll(followersMap, normalizeItems(data.relationships_followers, 'followers'));
-        matchedAnyKey = true;
-      }
-
-      // Fallback: if object has a single array property, try to infer from key or filename
       if (!matchedAnyKey) {
         const arrayEntries = Object.entries(data).filter(([, val]) => Array.isArray(val));
         for (const [key, arr] of arrayEntries) {
           const lowerKey = key.toLowerCase();
-          if (lowerKey.includes('request') || lowerKey.includes('pending')) {
-            addAll(pendingMap, normalizeItems(arr, 'pending'));
-            matchedAnyKey = true;
-          } else if (lowerKey.includes('following')) {
-            addAll(followingMap, normalizeItems(arr, 'following'));
-            matchedAnyKey = true;
-          } else if (lowerKey.includes('follower')) {
-            addAll(followersMap, normalizeItems(arr, 'followers'));
+          if (
+            (lowerKey.includes('request') || lowerKey.includes('pending')) &&
+            !lowerKey.includes('received')
+          ) {
+            addAll(normalizeItems(arr, 'pending'));
             matchedAnyKey = true;
           }
         }
@@ -204,20 +189,8 @@ export function parseInstagramFiles(filesData) {
     }
   }
 
-  const followers = Array.from(followersMap.values());
-  const following = Array.from(followingMap.values());
-  const pendingRequests = Array.from(pendingMap.values());
-
-  const followerSet = new Set(followers.map((f) => f.username.toLowerCase()));
-  const notFollowingBack = following.filter(
-    (f) => !followerSet.has(f.username.toLowerCase())
-  );
-
   return {
-    pendingRequests,
-    following,
-    followers,
-    notFollowingBack,
+    pendingRequests: Array.from(pendingMap.values()),
     unrecognizedFiles,
   };
 }

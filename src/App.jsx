@@ -55,9 +55,6 @@ export default function App() {
   const [data, setData] = useState(
     saved?.data || {
       pendingRequests: [],
-      following: [],
-      followers: [],
-      notFollowingBack: [],
     }
   );
   const [cancelledProfiles, setCancelledProfiles] = useState(() =>
@@ -161,8 +158,6 @@ export default function App() {
 
   const hasAnyData =
     data.pendingRequests.length > 0 ||
-    data.following.length > 0 ||
-    data.followers.length > 0 ||
     cancelledProfiles.length > 0;
 
   const activePending = useMemo(
@@ -176,12 +171,7 @@ export default function App() {
   const cancelledList = cancelledProfiles;
 
   const currentList = useMemo(() => {
-    let list = [];
-    if (activeTab === 'pending') list = activePending;
-    else if (activeTab === 'cancelled') list = cancelledList;
-    else if (activeTab === 'notFollowingBack') list = data.notFollowingBack;
-    else if (activeTab === 'following') list = data.following;
-    else if (activeTab === 'followers') list = data.followers;
+    const list = activeTab === 'cancelled' ? cancelledList : activePending;
 
     const q = searchQuery.trim().toLowerCase();
     const filtered = q
@@ -201,16 +191,7 @@ export default function App() {
       }
       return (b.timestamp || 0) - (a.timestamp || 0);
     });
-  }, [
-    activeTab,
-    activePending,
-    cancelledList,
-    data.notFollowingBack,
-    data.following,
-    data.followers,
-    searchQuery,
-    sortBy,
-  ]);
+  }, [activeTab, activePending, cancelledList, searchQuery, sortBy]);
 
   const handleFiles = async (fileList) => {
     setErrorMsg('');
@@ -250,19 +231,17 @@ export default function App() {
             !entry.name.startsWith('__MACOSX/')
         );
 
-        const followRelatedEntries = jsonEntries.filter((entry) => {
-          const p = entry.name.toLowerCase();
+        const pendingEntries = jsonEntries.filter((entry) => {
+          const baseName = (entry.name.split('/').pop() || '').toLowerCase();
           return (
-            p.includes('followers_and_following') ||
-            p.includes('pending') ||
-            p.includes('follow_request') ||
-            p.includes('follower') ||
-            p.includes('following')
+            baseName.includes('pending_follow_requests') ||
+            baseName.includes("follow_requests_you've_sent") ||
+            baseName.includes('follow_requests_sent')
           );
         });
 
         const entriesToParse =
-          followRelatedEntries.length > 0 ? followRelatedEntries : jsonEntries;
+          pendingEntries.length > 0 ? pendingEntries : jsonEntries;
 
         for (const entry of entriesToParse) {
           try {
@@ -271,6 +250,7 @@ export default function App() {
             parsedFiles.push({
               fileName: baseName,
               data: JSON.parse(text),
+              fromZip: true,
             });
           } catch {
             // Skip malformed JSON entries inside zip
@@ -284,28 +264,21 @@ export default function App() {
       }
 
       const result = parseInstagramFiles(parsedFiles);
-      const totalFound =
-        result.pendingRequests.length +
-        result.following.length +
-        result.followers.length;
 
-      if (totalFound === 0) {
+      if (result.pendingRequests.length === 0) {
         setErrorMsg(
-          'No Instagram follower, following, or pending request entries were found in the uploaded JSON.'
+          'No pending follow request entries were found in the uploaded file(s).'
         );
         return;
       }
 
       setData({
         pendingRequests: result.pendingRequests,
-        following: result.following,
-        followers: result.followers,
-        notFollowingBack: result.notFollowingBack,
       });
       setSelectedUsernames(new Set());
-      setActiveTab(result.pendingRequests.length > 0 ? 'pending' : 'following');
+      setActiveTab('pending');
       setStatusMsg(
-        `Loaded ${result.pendingRequests.length} pending requests, ${result.following.length} following, and ${result.followers.length} followers.`
+        `Loaded ${result.pendingRequests.length} pending follow requests.`
       );
     } catch (err) {
       setErrorMsg(`Failed to parse JSON file: ${err.message}`);
@@ -319,21 +292,15 @@ export default function App() {
     ]);
     setData({
       pendingRequests: result.pendingRequests,
-      following: result.following,
-      followers: result.followers,
-      notFollowingBack: result.notFollowingBack,
     });
     setSelectedUsernames(new Set());
     setActiveTab('pending');
-    setStatusMsg('Loaded sample Instagram export data.');
+    setStatusMsg('Loaded sample pending follow requests.');
   };
 
   const handleClearData = () => {
     setData({
       pendingRequests: [],
-      following: [],
-      followers: [],
-      notFollowingBack: [],
     });
     setSelectedUsernames(new Set());
     setSearchQuery('');
@@ -461,8 +428,8 @@ export default function App() {
             <Instagram size={22} />
           </div>
           <div>
-            <h1>Instagram Follow Tracker</h1>
-            <p>Track pending follow requests, followers &amp; following from your JSON export</p>
+            <h1>Instagram Pending Requests Tracker</h1>
+            <p>Upload your Instagram ZIP or JSON export to view and cancel pending follow requests</p>
           </div>
         </div>
 
@@ -568,11 +535,11 @@ export default function App() {
           <div className="upload-icon">
             <Upload size={24} />
           </div>
-          <h2>Upload your Instagram Followers &amp; Following JSON or ZIP</h2>
+          <h2>Upload your Instagram Export ZIP or Pending Requests JSON</h2>
           <p>
             Drag and drop your Instagram export <code>.zip</code> file, or{' '}
-            <code>pending_follow_requests.json</code>, <code>following.json</code>, and{' '}
-            <code>followers_1.json</code>. Everything is processed locally in your browser.
+            <code>pending_follow_requests.json</code>. Everything is processed locally in
+            your browser.
           </p>
           <div className="upload-buttons">
             <button
@@ -605,40 +572,12 @@ export default function App() {
               <div className="stat-label">Cancelled</div>
               <div className="stat-value">{cancelledList.length}</div>
             </button>
-            <button
-              className={`stat-card ${activeTab === 'notFollowingBack' ? 'active' : ''}`}
-              onClick={() => setActiveTab('notFollowingBack')}
-            >
-              <div className="stat-label">Not Following Back</div>
-              <div className="stat-value">{data.notFollowingBack.length}</div>
-            </button>
-            <button
-              className={`stat-card ${activeTab === 'following' ? 'active' : ''}`}
-              onClick={() => setActiveTab('following')}
-            >
-              <div className="stat-label">Following</div>
-              <div className="stat-value">{data.following.length}</div>
-            </button>
-            <button
-              className={`stat-card ${activeTab === 'followers' ? 'active' : ''}`}
-              onClick={() => setActiveTab('followers')}
-            >
-              <div className="stat-label">Followers</div>
-              <div className="stat-value">{data.followers.length}</div>
-            </button>
           </section>
 
           <div className="tabs-row">
             {[
               { id: 'pending', label: 'Pending Requests', count: activePending.length },
               { id: 'cancelled', label: 'Cancelled', count: cancelledList.length },
-              {
-                id: 'notFollowingBack',
-                label: 'Not Following Back',
-                count: data.notFollowingBack.length,
-              },
-              { id: 'following', label: 'Following', count: data.following.length },
-              { id: 'followers', label: 'Followers', count: data.followers.length },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -743,6 +682,13 @@ export default function App() {
                     <div
                       key={profile.id}
                       className={`profile-row ${isSelected ? 'selected' : ''}`}
+                      onClick={() =>
+                        window.open(
+                          getProfileUrl(profile),
+                          '_blank',
+                          'noopener,noreferrer'
+                        )
+                      }
                     >
                       <div className="profile-left">
                         {activeTab === 'pending' && (
@@ -750,6 +696,7 @@ export default function App() {
                             type="checkbox"
                             className="checkbox"
                             checked={isSelected}
+                            onClick={(e) => e.stopPropagation()}
                             onChange={() => toggleSelect(profile.username)}
                             aria-label={`Select ${profile.username}`}
                           />
@@ -765,6 +712,7 @@ export default function App() {
                             target="_blank"
                             rel="noopener noreferrer"
                             className="profile-link"
+                            onClick={(e) => e.stopPropagation()}
                           >
                             <span>@{profile.username}</span>
                             <ExternalLink size={14} />
@@ -782,6 +730,7 @@ export default function App() {
                           target="_blank"
                           rel="noopener noreferrer"
                           className="btn btn-secondary"
+                          onClick={(e) => e.stopPropagation()}
                         >
                           <Instagram size={15} />
                           Open Profile
@@ -790,7 +739,10 @@ export default function App() {
                         {activeTab === 'cancelled' && (
                           <button
                             className="btn btn-ghost"
-                            onClick={() => restoreProfile(profile.username)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              restoreProfile(profile.username);
+                            }}
                             title="Restore to pending list"
                           >
                             <RotateCcw size={15} />
