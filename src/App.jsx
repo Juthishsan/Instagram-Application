@@ -49,6 +49,16 @@ function loadSavedCancelled(legacySaved) {
   }
 }
 
+function toLocalDateKey(ts) {
+  if (!ts) return '';
+  const ms = ts > 1e12 ? ts : ts * 1000;
+  const d = new Date(ms);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export default function App() {
   const saved = useMemo(() => loadSavedState(), []);
 
@@ -66,6 +76,7 @@ export default function App() {
   );
   const [activeTab, setActiveTab] = useState('pending');
   const [searchQuery, setSearchQuery] = useState('');
+  const [dateFilter, setDateFilter] = useState('');
   const [sortBy, setSortBy] = useState(() => {
     try {
       return localStorage.getItem('ig_follow_tracker_sort_v1') || 'newest';
@@ -188,13 +199,19 @@ export default function App() {
     const list = activeTab === 'cancelled' ? cancelledList : activePending;
 
     const q = searchQuery.trim().toLowerCase();
-    const filtered = q
+    const filteredBySearch = q
       ? list.filter(
           (item) =>
             item.username.toLowerCase().includes(q) ||
             (item.displayName && item.displayName.toLowerCase().includes(q))
         )
       : list;
+
+    const filtered = dateFilter
+      ? filteredBySearch.filter(
+          (item) => toLocalDateKey(item.timestamp) === dateFilter
+        )
+      : filteredBySearch;
 
     return [...filtered].sort((a, b) => {
       if (sortBy === 'alpha') {
@@ -205,7 +222,7 @@ export default function App() {
       }
       return (b.timestamp || 0) - (a.timestamp || 0);
     });
-  }, [activeTab, activePending, cancelledList, searchQuery, sortBy]);
+  }, [activeTab, activePending, cancelledList, searchQuery, dateFilter, sortBy]);
 
   const handleFiles = async (fileList) => {
     setErrorMsg('');
@@ -318,6 +335,7 @@ export default function App() {
     });
     setSelectedUsernames(new Set());
     setSearchQuery('');
+    setDateFilter('');
     setStatusMsg('Cleared uploaded JSON. Your cancelled list is preserved.');
     setErrorMsg('');
     localStorage.removeItem(STORAGE_KEY);
@@ -623,6 +641,27 @@ export default function App() {
                 />
                 Force App URI (instagram://)
               </label>
+
+              <div className="date-filter-wrap">
+                <input
+                  type="date"
+                  className="select-input date-input"
+                  value={dateFilter}
+                  onChange={(e) => setDateFilter(e.target.value)}
+                  aria-label="Filter by date"
+                  title="Filter by date"
+                />
+                {dateFilter && (
+                  <button
+                    className="btn btn-ghost date-clear-btn"
+                    onClick={() => setDateFilter('')}
+                    title="Clear date filter"
+                    aria-label="Clear date filter"
+                  >
+                    <X size={15} />
+                  </button>
+                )}
+              </div>
 
               <select
                 className="select-input"

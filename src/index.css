@@ -411,6 +411,21 @@ code {
   border-color: var(--accent);
 }
 
+.date-filter-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.date-input {
+  color-scheme: dark;
+}
+
+.date-clear-btn {
+  padding: 8px;
+  border-radius: 9px;
+}
+
 .toggle-label {
   display: inline-flex;
   align-items: center;
