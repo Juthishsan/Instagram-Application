@@ -1,0 +1,806 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ExternalLink,
+  Instagram,
+  RotateCcw,
+  Search,
+  Trash2,
+  Upload,
+  UserMinus,
+  Users,
+  X,
+} from 'lucide-react';
+import { formatTimestamp, parseInstagramFiles } from './utils/instagramParser';
+import { SAMPLE_INSTAGRAM_DATA } from './data/sampleData';
+
+const STORAGE_KEY = 'ig_follow_tracker_state_v1';
+
+function loadSavedState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+export default function App() {
+  const saved = useMemo(() => loadSavedState(), []);
+
+  const [data, setData] = useState(
+    saved?.data || {
+      pendingRequests: [],
+      following: [],
+      followers: [],
+      notFollowingBack: [],
+    }
+  );
+  const [cancelledUsernames, setCancelledUsernames] = useState(
+    () => new Set(saved?.cancelledUsernames || [])
+  );
+  const [activeTab, setActiveTab] = useState('pending');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState('newest');
+  const [selectedUsernames, setSelectedUsernames] = useState(() => new Set());
+  const [useAppDeepLink, setUseAppDeepLink] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [statusMsg, setStatusMsg] = useState('');
+  const [cancelModalProfiles, setCancelModalProfiles] = useState(null);
+  const [extensionConnected, setExtensionConnected] = useState(false);
+  const [rateLimitMode, setRateLimitMode] = useState('safe');
+  const [extProgress, setExtProgress] = useState(null);
+
+  const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          data,
+          cancelledUsernames: Array.from(cancelledUsernames),
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [data, cancelledUsernames]);
+
+  useEffect(() => {
+    const handleExtMessage = (event) => {
+      if (event.source !== window) return;
+      const msg = event.data;
+      if (!msg || msg.source !== 'ig-tracker-ext') return;
+
+      if (msg.type === 'IG_EXT_PONG') {
+        setExtensionConnected(true);
+        window.postMessage({ source: 'ig-tracker-app', type: 'IG_EXT_GET_STATUS' }, '*');
+      } else if (msg.type === 'IG_EXT_STATUS' && msg.state) {
+        setExtProgress(msg.state);
+        if (Array.isArray(msg.state.cancelled) && msg.state.cancelled.length > 0) {
+          setCancelledUsernames((prev) => {
+            const next = new Set(prev);
+            for (const u of msg.state.cancelled) {
+              next.add(u.toLowerCase());
+            }
+            return next;
+          });
+          setSelectedUsernames((prev) => {
+            const next = new Set(prev);
+            for (const u of msg.state.cancelled) {
+              next.delete(u.toLowerCase());
+            }
+            return next;
+          });
+        }
+      } else if (msg.type === 'IG_EXT_ERROR') {
+        setErrorMsg(msg.error || 'Extension communication error.');
+      }
+    };
+
+    window.addEventListener('message', handleExtMessage);
+    window.postMessage({ source: 'ig-tracker-app', type: 'IG_EXT_PING' }, '*');
+    return () => window.removeEventListener('message', handleExtMessage);
+  }, []);
+
+  const hasAnyData =
+    data.pendingRequests.length > 0 ||
+    data.following.length > 0 ||
+    data.followers.length > 0;
+
+  const activePending = useMemo(
+    () =>
+      data.pendingRequests.filter(
+        (p) => !cancelledUsernames.has(p.username.toLowerCase())
+      ),
+    [data.pendingRequests, cancelledUsernames]
+  );
+
+  const cancelledList = useMemo(
+    () =>
+      data.pendingRequests.filter((p) =>
+        cancelledUsernames.has(p.username.toLowerCase())
+      ),
+    [data.pendingRequests, cancelledUsernames]
+  );
+
+  const currentList = useMemo(() => {
+    let list = [];
+    if (activeTab === 'pending') list = activePending;
+    else if (activeTab === 'cancelled') list = cancelledList;
+    else if (activeTab === 'notFollowingBack') list = data.notFollowingBack;
+    else if (activeTab === 'following') list = data.following;
+    else if (activeTab === 'followers') list = data.followers;
+
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = q
+      ? list.filter(
+          (item) =>
+            item.username.toLowerCase().includes(q) ||
+            (item.displayName && item.displayName.toLowerCase().includes(q))
+        )
+      : list;
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'alpha') {
+        return a.username.localeCompare(b.username);
+      }
+      if (sortBy === 'oldest') {
+        return (a.timestamp || 0) - (b.timestamp || 0);
+      }
+      return (b.timestamp || 0) - (a.timestamp || 0);
+    });
+  }, [
+    activeTab,
+    activePending,
+    cancelledList,
+    data.notFollowingBack,
+    data.following,
+    data.followers,
+    searchQuery,
+    sortBy,
+  ]);
+
+  const handleFiles = async (fileList) => {
+    setErrorMsg('');
+    setStatusMsg('');
+    const files = Array.from(fileList || []).filter((f) =>
+      f.name.toLowerCase().endsWith('.json')
+    );
+
+    if (files.length === 0) {
+      setErrorMsg('Please upload one or more valid .json files from your Instagram export.');
+      return;
+    }
+
+    try {
+      const parsedFiles = await Promise.all(
+        files.map(async (file) => {
+          const text = await file.text();
+          return {
+            fileName: file.name,
+            data: JSON.parse(text),
+          };
+        })
+      );
+
+      const result = parseInstagramFiles(parsedFiles);
+      const totalFound =
+        result.pendingRequests.length +
+        result.following.length +
+        result.followers.length;
+
+      if (totalFound === 0) {
+        setErrorMsg(
+          'No Instagram follower, following, or pending request entries were found in the uploaded JSON.'
+        );
+        return;
+      }
+
+      setData({
+        pendingRequests: result.pendingRequests,
+        following: result.following,
+        followers: result.followers,
+        notFollowingBack: result.notFollowingBack,
+      });
+      setCancelledUsernames(new Set());
+      setSelectedUsernames(new Set());
+      setActiveTab(result.pendingRequests.length > 0 ? 'pending' : 'following');
+      setStatusMsg(
+        `Loaded ${result.pendingRequests.length} pending requests, ${result.following.length} following, and ${result.followers.length} followers.`
+      );
+    } catch (err) {
+      setErrorMsg(`Failed to parse JSON file: ${err.message}`);
+    }
+  };
+
+  const handleLoadSample = () => {
+    setErrorMsg('');
+    const result = parseInstagramFiles([
+      { fileName: 'sample_instagram_data.json', data: SAMPLE_INSTAGRAM_DATA },
+    ]);
+    setData({
+      pendingRequests: result.pendingRequests,
+      following: result.following,
+      followers: result.followers,
+      notFollowingBack: result.notFollowingBack,
+    });
+    setCancelledUsernames(new Set());
+    setSelectedUsernames(new Set());
+    setActiveTab('pending');
+    setStatusMsg('Loaded sample Instagram export data.');
+  };
+
+  const handleClearData = () => {
+    setData({
+      pendingRequests: [],
+      following: [],
+      followers: [],
+      notFollowingBack: [],
+    });
+    setCancelledUsernames(new Set());
+    setSelectedUsernames(new Set());
+    setSearchQuery('');
+    setStatusMsg('');
+    setErrorMsg('');
+    localStorage.removeItem(STORAGE_KEY);
+  };
+
+  const toggleSelect = (username) => {
+    const key = username.toLowerCase();
+    setSelectedUsernames((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const allVisibleSelected =
+    activeTab === 'pending' &&
+    currentList.length > 0 &&
+    currentList.every((item) => selectedUsernames.has(item.username.toLowerCase()));
+
+  const toggleSelectAll = () => {
+    if (allVisibleSelected) {
+      setSelectedUsernames((prev) => {
+        const next = new Set(prev);
+        for (const item of currentList) {
+          next.delete(item.username.toLowerCase());
+        }
+        return next;
+      });
+    } else {
+      setSelectedUsernames((prev) => {
+        const next = new Set(prev);
+        for (const item of currentList) {
+          next.add(item.username.toLowerCase());
+        }
+        return next;
+      });
+    }
+  };
+
+  const getProfileUrl = (profile) =>
+    useAppDeepLink ? profile.appUrl : profile.webUrl;
+
+  const openCancelModal = () => {
+    const selected = activePending.filter((p) =>
+      selectedUsernames.has(p.username.toLowerCase())
+    );
+    if (selected.length > 0) {
+      setCancelModalProfiles(selected);
+    }
+  };
+
+  const confirmCancelRequests = (openInInstagram) => {
+    if (!cancelModalProfiles?.length) return;
+
+    if (openInInstagram) {
+      cancelModalProfiles.forEach((profile, index) => {
+        setTimeout(() => {
+          window.open(getProfileUrl(profile), '_blank', 'noopener,noreferrer');
+        }, index * 120);
+      });
+    }
+
+    setCancelledUsernames((prev) => {
+      const next = new Set(prev);
+      for (const p of cancelModalProfiles) {
+        next.add(p.username.toLowerCase());
+      }
+      return next;
+    });
+
+    setSelectedUsernames((prev) => {
+      const next = new Set(prev);
+      for (const p of cancelModalProfiles) {
+        next.delete(p.username.toLowerCase());
+      }
+      return next;
+    });
+
+    setStatusMsg(
+      `Marked ${cancelModalProfiles.length} follow request${
+        cancelModalProfiles.length > 1 ? 's' : ''
+      } as cancelled.`
+    );
+    setCancelModalProfiles(null);
+  };
+
+  const startExtensionCancel = () => {
+    if (!cancelModalProfiles?.length) return;
+    const usernames = cancelModalProfiles.map((p) => p.username);
+    window.postMessage(
+      {
+        source: 'ig-tracker-app',
+        type: 'IG_EXT_START_CANCEL',
+        usernames,
+        rateLimitMode,
+      },
+      '*'
+    );
+    setCancelModalProfiles(null);
+  };
+
+  const stopExtensionCancel = () => {
+    window.postMessage({ source: 'ig-tracker-app', type: 'IG_EXT_STOP_CANCEL' }, '*');
+  };
+
+  const restoreProfile = (username) => {
+    const key = username.toLowerCase();
+    setCancelledUsernames((prev) => {
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+  };
+
+  return (
+    <div className="app-container">
+      <header className="app-header">
+        <div className="brand">
+          <div className="brand-icon">
+            <Instagram size={22} />
+          </div>
+          <div>
+            <h1>Instagram Follow Tracker</h1>
+            <p>Track pending follow requests, followers &amp; following from your JSON export</p>
+          </div>
+        </div>
+
+        <div className="header-actions">
+          <span
+            className="badge"
+            style={{
+              padding: '6px 10px',
+              color: extensionConnected ? '#6ee7b7' : '#98a2b3',
+              background: extensionConnected
+                ? 'rgba(16, 185, 129, 0.14)'
+                : 'rgba(255, 255, 255, 0.06)',
+            }}
+          >
+            {extensionConnected ? 'Extension Connected' : 'Extension Not Detected'}
+          </span>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            multiple
+            hidden
+            onChange={(e) => {
+              handleFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          <button
+            className="btn btn-primary"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Upload size={16} />
+            Upload JSON
+          </button>
+          {hasAnyData && (
+            <button className="btn btn-secondary" onClick={handleClearData}>
+              <Trash2 size={16} />
+              Clear
+            </button>
+          )}
+        </div>
+      </header>
+
+      {errorMsg && (
+        <div className="error-banner" role="alert">
+          <AlertCircle size={18} />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {statusMsg && (
+        <div className="notice-banner">
+          <CheckCircle2 size={18} />
+          <span>{statusMsg}</span>
+        </div>
+      )}
+
+      {extProgress && (extProgress.running || extProgress.total > 0) && (
+        <div className="bulk-bar" style={{ marginBottom: 16 }}>
+          <div className="bulk-bar-info" style={{ flexWrap: 'wrap' }}>
+            <span>{extProgress.statusText}</span>
+            <span className="badge">
+              {extProgress.completed}/{extProgress.total}
+            </span>
+            {extProgress.cancelled?.length > 0 && (
+              <span className="badge">Cancelled: {extProgress.cancelled.length}</span>
+            )}
+            {extProgress.skipped?.length > 0 && (
+              <span className="badge">Skipped: {extProgress.skipped.length}</span>
+            )}
+            {extProgress.failed?.length > 0 && (
+              <span className="badge">Failed: {extProgress.failed.length}</span>
+            )}
+          </div>
+          <div className="bulk-bar-actions">
+            {extProgress.running ? (
+              <button className="btn btn-danger" onClick={stopExtensionCancel}>
+                Stop
+              </button>
+            ) : (
+              <button className="btn btn-ghost" onClick={() => setExtProgress(null)}>
+                Dismiss
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {!hasAnyData ? (
+        <div
+          className={`upload-zone ${isDragging ? 'dragging' : ''}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDragging(false);
+            handleFiles(e.dataTransfer.files);
+          }}
+        >
+          <div className="upload-icon">
+            <Upload size={24} />
+          </div>
+          <h2>Upload your Instagram Followers &amp; Following JSON</h2>
+          <p>
+            Drag and drop <code>pending_follow_requests.json</code>,{' '}
+            <code>following.json</code>, or <code>followers_1.json</code> (or select
+            multiple JSON files at once). Everything is processed locally in your browser.
+          </p>
+          <div className="upload-buttons">
+            <button
+              className="btn btn-primary"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload size={16} />
+              Choose JSON File(s)
+            </button>
+            <button className="btn btn-secondary" onClick={handleLoadSample}>
+              <Users size={16} />
+              Load Sample Data
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <section className="stats-grid">
+            <button
+              className={`stat-card ${activeTab === 'pending' ? 'active' : ''}`}
+              onClick={() => setActiveTab('pending')}
+            >
+              <div className="stat-label">Pending Requests</div>
+              <div className="stat-value">{activePending.length}</div>
+            </button>
+            <button
+              className={`stat-card ${activeTab === 'cancelled' ? 'active' : ''}`}
+              onClick={() => setActiveTab('cancelled')}
+            >
+              <div className="stat-label">Cancelled</div>
+              <div className="stat-value">{cancelledList.length}</div>
+            </button>
+            <button
+              className={`stat-card ${activeTab === 'notFollowingBack' ? 'active' : ''}`}
+              onClick={() => setActiveTab('notFollowingBack')}
+            >
+              <div className="stat-label">Not Following Back</div>
+              <div className="stat-value">{data.notFollowingBack.length}</div>
+            </button>
+            <button
+              className={`stat-card ${activeTab === 'following' ? 'active' : ''}`}
+              onClick={() => setActiveTab('following')}
+            >
+              <div className="stat-label">Following</div>
+              <div className="stat-value">{data.following.length}</div>
+            </button>
+            <button
+              className={`stat-card ${activeTab === 'followers' ? 'active' : ''}`}
+              onClick={() => setActiveTab('followers')}
+            >
+              <div className="stat-label">Followers</div>
+              <div className="stat-value">{data.followers.length}</div>
+            </button>
+          </section>
+
+          <div className="tabs-row">
+            {[
+              { id: 'pending', label: 'Pending Requests', count: activePending.length },
+              { id: 'cancelled', label: 'Cancelled', count: cancelledList.length },
+              {
+                id: 'notFollowingBack',
+                label: 'Not Following Back',
+                count: data.notFollowingBack.length,
+              },
+              { id: 'following', label: 'Following', count: data.following.length },
+              { id: 'followers', label: 'Followers', count: data.followers.length },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                className={`tab-btn ${activeTab === tab.id ? 'active' : ''}`}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                {tab.label}
+                <span className="badge">{tab.count}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="toolbar">
+            <div className="search-box">
+              <Search size={16} />
+              <input
+                type="text"
+                placeholder="Search username..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+
+            <div className="toolbar-right">
+              <label className="toggle-label" title="Use instagram:// deep link instead of https://www.instagram.com">
+                <input
+                  type="checkbox"
+                  checked={useAppDeepLink}
+                  onChange={(e) => setUseAppDeepLink(e.target.checked)}
+                />
+                Force App URI (instagram://)
+              </label>
+
+              <select
+                className="select-input"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+              >
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
+                <option value="alpha">Username A–Z</option>
+              </select>
+            </div>
+          </div>
+
+          {activeTab === 'pending' && selectedUsernames.size > 0 && (
+            <div className="bulk-bar">
+              <div className="bulk-bar-info">
+                <span>
+                  {selectedUsernames.size} profile
+                  {selectedUsernames.size > 1 ? 's' : ''} selected
+                </span>
+                <button
+                  className="btn btn-ghost"
+                  onClick={() => setSelectedUsernames(new Set())}
+                >
+                  Clear selection
+                </button>
+              </div>
+              <div className="bulk-bar-actions">
+                <button className="btn btn-danger" onClick={openCancelModal}>
+                  <UserMinus size={16} />
+                  Cancel Request ({selectedUsernames.size})
+                </button>
+              </div>
+            </div>
+          )}
+
+          {currentList.length === 0 ? (
+            <div className="profile-list no-header">
+              <div className="empty-state">
+                No profiles found in this list.
+              </div>
+            </div>
+          ) : (
+            <>
+              {activeTab === 'pending' && (
+                <div className="list-header">
+                  <label className="select-all-wrap">
+                    <input
+                      type="checkbox"
+                      className="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={toggleSelectAll}
+                    />
+                    Select all ({currentList.length})
+                  </label>
+                  <span>Click any profile to open in Instagram</span>
+                </div>
+              )}
+
+              <div
+                className={`profile-list ${
+                  activeTab !== 'pending' ? 'no-header' : ''
+                }`}
+              >
+                {currentList.map((profile) => {
+                  const key = profile.username.toLowerCase();
+                  const isSelected = selectedUsernames.has(key);
+
+                  return (
+                    <div
+                      key={profile.id}
+                      className={`profile-row ${isSelected ? 'selected' : ''}`}
+                    >
+                      <div className="profile-left">
+                        {activeTab === 'pending' && (
+                          <input
+                            type="checkbox"
+                            className="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelect(profile.username)}
+                            aria-label={`Select ${profile.username}`}
+                          />
+                        )}
+
+                        <div className="avatar">
+                          {profile.username.slice(0, 2)}
+                        </div>
+
+                        <div className="profile-meta">
+                          <a
+                            href={getProfileUrl(profile)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="profile-link"
+                          >
+                            <span>@{profile.username}</span>
+                            <ExternalLink size={14} />
+                          </a>
+                          <div className="profile-date">
+                            {profile.displayName ? `${profile.displayName} · ` : ''}
+                            {formatTimestamp(profile.timestamp)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="profile-actions">
+                        <a
+                          href={getProfileUrl(profile)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-secondary"
+                        >
+                          <Instagram size={15} />
+                          Open Profile
+                        </a>
+
+                        {activeTab === 'cancelled' && (
+                          <button
+                            className="btn btn-ghost"
+                            onClick={() => restoreProfile(profile.username)}
+                            title="Restore to pending list"
+                          >
+                            <RotateCcw size={15} />
+                            Restore
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </>
+      )}
+
+      {cancelModalProfiles && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setCancelModalProfiles(null)}
+        >
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Cancel Follow Requests ({cancelModalProfiles.length})</h3>
+              <button
+                className="btn btn-ghost"
+                onClick={() => setCancelModalProfiles(null)}
+                aria-label="Close modal"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <p className="modal-desc">
+              {extensionConnected
+                ? 'The Chrome Extension is connected. It will visit each selected profile in a background Instagram tab and cancel the request with safe rate-limit delays.'
+                : 'Load the chrome-extension folder in chrome://extensions to enable one-click auto-cancellation, or open profiles manually below.'}
+            </p>
+
+            {extensionConnected && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <label htmlFor="rateLimitSelect" style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+                  Rate limit:
+                </label>
+                <select
+                  id="rateLimitSelect"
+                  className="select-input"
+                  value={rateLimitMode}
+                  onChange={(e) => setRateLimitMode(e.target.value)}
+                >
+                  <option value="safe">Safe (10–15s delay + 45–60s cooldown / 10)</option>
+                  <option value="moderate">Moderate (6–10s delay + 30–40s cooldown / 10)</option>
+                </select>
+              </div>
+            )}
+
+            <div className="modal-list">
+              {cancelModalProfiles.map((profile) => (
+                <div key={profile.id} className="modal-list-item">
+                  <span>@{profile.username}</span>
+                  <a
+                    href={getProfileUrl(profile)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-ghost"
+                  >
+                    Open <ExternalLink size={13} />
+                  </a>
+                </div>
+              ))}
+            </div>
+
+            <div className="modal-actions">
+              <button
+                className="btn btn-secondary"
+                onClick={() => setCancelModalProfiles(null)}
+              >
+                Back
+              </button>
+              <button
+                className="btn btn-secondary"
+                onClick={() => confirmCancelRequests(false)}
+              >
+                Mark Cancelled Only
+              </button>
+              {extensionConnected ? (
+                <button className="btn btn-danger" onClick={startExtensionCancel}>
+                  <UserMinus size={15} />
+                  Auto-Cancel via Extension
+                </button>
+              ) : (
+                <button
+                  className="btn btn-danger"
+                  onClick={() => confirmCancelRequests(true)}
+                >
+                  <ExternalLink size={15} />
+                  Open in Instagram &amp; Mark Cancelled
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

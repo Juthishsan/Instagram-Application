@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "Instagram Follow Request Canceller",
+  "version": "1.0.0",
+  "description": "Safely cancels selected pending Instagram follow requests with rate limiting and cooldowns.",
+  "permissions": ["tabs", "scripting", "storage"],
+  "host_permissions": ["https://www.instagram.com/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://localhost:*/*",
+        "http://127.0.0.1:*/*",
+        "https://juthishsan.github.io/*"
+      ],
+      "js": ["bridge.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "IG Follow Canceller"
+  }
+}
