@@ -420,6 +420,21 @@ export default function App() {
     );
   };
 
+  const markSingleCancelled = (profile) => {
+    const key = profile.username.toLowerCase();
+    setCancelledProfiles((prev) => {
+      if (prev.some((p) => p.username.toLowerCase() === key)) return prev;
+      return [{ ...profile, cancelledAt: Date.now() }, ...prev];
+    });
+    setSelectedUsernames((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
+    setStatusMsg(`Marked @${profile.username} as cancelled.`);
+  };
+
   return (
     <div className="app-container">
       <header className="app-header">
@@ -725,16 +740,19 @@ export default function App() {
                       </div>
 
                       <div className="profile-actions">
-                        <a
-                          href={getProfileUrl(profile)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="btn btn-secondary"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <Instagram size={15} />
-                          Open Profile
-                        </a>
+                        {activeTab === 'pending' && (
+                          <button
+                            className="btn btn-danger"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              markSingleCancelled(profile);
+                            }}
+                            title="Mark as cancelled and move to Cancelled section"
+                          >
+                            <UserMinus size={15} />
+                            Mark as Cancelled
+                          </button>
+                        )}
 
                         {activeTab === 'cancelled' && (
                           <button
