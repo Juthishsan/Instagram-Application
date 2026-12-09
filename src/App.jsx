@@ -12,6 +12,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import JSZip from 'jszip';
 import { formatTimestamp, parseInstagramFiles } from './utils/instagramParser';
 import { SAMPLE_INSTAGRAM_DATA } from './data/sampleData';
 
@@ -214,25 +215,73 @@ export default function App() {
   const handleFiles = async (fileList) => {
     setErrorMsg('');
     setStatusMsg('');
-    const files = Array.from(fileList || []).filter((f) =>
+    const allFiles = Array.from(fileList || []);
+    const jsonFiles = allFiles.filter((f) =>
       f.name.toLowerCase().endsWith('.json')
     );
+    const zipFiles = allFiles.filter((f) =>
+      f.name.toLowerCase().endsWith('.zip')
+    );
 
-    if (files.length === 0) {
-      setErrorMsg('Please upload one or more valid .json files from your Instagram export.');
+    if (jsonFiles.length === 0 && zipFiles.length === 0) {
+      setErrorMsg(
+        'Please upload one or more valid .json or .zip files from your Instagram export.'
+      );
       return;
     }
 
     try {
-      const parsedFiles = await Promise.all(
-        files.map(async (file) => {
-          const text = await file.text();
-          return {
-            fileName: file.name,
-            data: JSON.parse(text),
-          };
-        })
-      );
+      const parsedFiles = [];
+
+      for (const file of jsonFiles) {
+        const text = await file.text();
+        parsedFiles.push({
+          fileName: file.name,
+          data: JSON.parse(text),
+        });
+      }
+
+      for (const zipFile of zipFiles) {
+        const zip = await JSZip.loadAsync(zipFile);
+        const jsonEntries = Object.values(zip.files).filter(
+          (entry) =>
+            !entry.dir &&
+            entry.name.toLowerCase().endsWith('.json') &&
+            !entry.name.startsWith('__MACOSX/')
+        );
+
+        const followRelatedEntries = jsonEntries.filter((entry) => {
+          const p = entry.name.toLowerCase();
+          return (
+            p.includes('followers_and_following') ||
+            p.includes('pending') ||
+            p.includes('follow_request') ||
+            p.includes('follower') ||
+            p.includes('following')
+          );
+        });
+
+        const entriesToParse =
+          followRelatedEntries.length > 0 ? followRelatedEntries : jsonEntries;
+
+        for (const entry of entriesToParse) {
+          try {
+            const text = await entry.async('string');
+            const baseName = entry.name.split('/').pop() || entry.name;
+            parsedFiles.push({
+              fileName: baseName,
+              data: JSON.parse(text),
+            });
+          } catch {
+            // Skip malformed JSON entries inside zip
+          }
+        }
+      }
+
+      if (parsedFiles.length === 0) {
+        setErrorMsg('No valid .json files were found inside the uploaded file(s).');
+        return;
+      }
 
       const result = parseInstagramFiles(parsedFiles);
       const totalFound =
@@ -433,7 +482,7 @@ export default function App() {
           <input
             ref={fileInputRef}
             type="file"
-            accept=".json,application/json"
+            accept=".json,.zip,application/json,application/zip"
             multiple
             hidden
             onChange={(e) => {
@@ -446,7 +495,7 @@ export default function App() {
             onClick={() => fileInputRef.current?.click()}
           >
             <Upload size={16} />
-            Upload JSON
+            Upload JSON / ZIP
           </button>
           {hasAnyData && (
             <button className="btn btn-secondary" onClick={handleClearData}>
@@ -519,11 +568,11 @@ export default function App() {
           <div className="upload-icon">
             <Upload size={24} />
           </div>
-          <h2>Upload your Instagram Followers &amp; Following JSON</h2>
+          <h2>Upload your Instagram Followers &amp; Following JSON or ZIP</h2>
           <p>
-            Drag and drop <code>pending_follow_requests.json</code>,{' '}
-            <code>following.json</code>, or <code>followers_1.json</code> (or select
-            multiple JSON files at once). Everything is processed locally in your browser.
+            Drag and drop your Instagram export <code>.zip</code> file, or{' '}
+            <code>pending_follow_requests.json</code>, <code>following.json</code>, and{' '}
+            <code>followers_1.json</code>. Everything is processed locally in your browser.
           </p>
           <div className="upload-buttons">
             <button
@@ -531,7 +580,7 @@ export default function App() {
               onClick={() => fileInputRef.current?.click()}
             >
               <Upload size={16} />
-              Choose JSON File(s)
+              Choose JSON / ZIP File(s)
             </button>
             <button className="btn btn-secondary" onClick={handleLoadSample}>
               <Users size={16} />
