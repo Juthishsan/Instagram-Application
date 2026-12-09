@@ -66,7 +66,13 @@ export default function App() {
   );
   const [activeTab, setActiveTab] = useState('pending');
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState('newest');
+  const [sortBy, setSortBy] = useState(() => {
+    try {
+      return localStorage.getItem('ig_follow_tracker_sort_v1') || 'newest';
+    } catch {
+      return 'newest';
+    }
+  });
   const [selectedUsernames, setSelectedUsernames] = useState(() => new Set());
   const [useAppDeepLink, setUseAppDeepLink] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -78,6 +84,14 @@ export default function App() {
   const [extProgress, setExtProgress] = useState(null);
 
   const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ig_follow_tracker_sort_v1', sortBy);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [sortBy]);
 
   useEffect(() => {
     try {
