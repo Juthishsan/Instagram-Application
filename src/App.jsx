@@ -16,6 +16,7 @@ import { formatTimestamp, parseInstagramFiles } from './utils/instagramParser';
 import { SAMPLE_INSTAGRAM_DATA } from './data/sampleData';
 
 const STORAGE_KEY = 'ig_follow_tracker_state_v1';
+const CANCELLED_STORAGE_KEY = 'ig_follow_tracker_cancelled_v1';
 
 function loadSavedState() {
   try {
@@ -24,6 +25,26 @@ function loadSavedState() {
     return JSON.parse(raw);
   } catch {
     return null;
+  }
+}
+
+function loadSavedCancelled(legacySaved) {
+  try {
+    const raw = localStorage.getItem(CANCELLED_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+    // Migrate legacy cancelledUsernames if present
+    if (legacySaved?.cancelledUsernames?.length && legacySaved?.data?.pendingRequests?.length) {
+      const legacySet = new Set(legacySaved.cancelledUsernames.map((u) => u.toLowerCase()));
+      return legacySaved.data.pendingRequests.filter((p) =>
+        legacySet.has(p.username.toLowerCase())
+      );
+    }
+    return [];
+  } catch {
+    return [];
   }
 }
 
@@ -38,8 +59,12 @@ export default function App() {
       notFollowingBack: [],
     }
   );
-  const [cancelledUsernames, setCancelledUsernames] = useState(
-    () => new Set(saved?.cancelledUsernames || [])
+  const [cancelledProfiles, setCancelledProfiles] = useState(() =>
+    loadSavedCancelled(saved)
+  );
+  const cancelledUsernames = useMemo(
+    () => new Set(cancelledProfiles.map((p) => p.username.toLowerCase())),
+    [cancelledProfiles]
   );
   const [activeTab, setActiveTab] = useState('pending');
   const [searchQuery, setSearchQuery] = useState('');
@@ -58,17 +83,22 @@ export default function App() {
 
   useEffect(() => {
     try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ data }));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [data]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          data,
-          cancelledUsernames: Array.from(cancelledUsernames),
-        })
+        CANCELLED_STORAGE_KEY,
+        JSON.stringify(cancelledProfiles)
       );
     } catch {
       // Ignore storage quota errors
     }
-  }, [data, cancelledUsernames]);
+  }, [cancelledProfiles]);
 
   useEffect(() => {
     const handleExtMessage = (event) => {
@@ -82,12 +112,33 @@ export default function App() {
       } else if (msg.type === 'IG_EXT_STATUS' && msg.state) {
         setExtProgress(msg.state);
         if (Array.isArray(msg.state.cancelled) && msg.state.cancelled.length > 0) {
-          setCancelledUsernames((prev) => {
-            const next = new Set(prev);
+          setCancelledProfiles((prev) => {
+            const existing = new Set(prev.map((p) => p.username.toLowerCase()));
+            const additions = [];
             for (const u of msg.state.cancelled) {
-              next.add(u.toLowerCase());
+              const key = u.toLowerCase();
+              if (existing.has(key)) continue;
+              existing.add(key);
+              const matched = data.pendingRequests.find(
+                (p) => p.username.toLowerCase() === key
+              );
+              additions.push(
+                matched
+                  ? { ...matched, cancelledAt: Date.now() }
+                  : {
+                      id: `cancelled:${key}`,
+                      username: u,
+                      displayName: '',
+                      href: `https://www.instagram.com/${encodeURIComponent(u)}/`,
+                      webUrl: `https://www.instagram.com/${encodeURIComponent(u)}/`,
+                      appUrl: `instagram://user?username=${encodeURIComponent(u)}`,
+                      timestamp: Math.floor(Date.now() / 1000),
+                      category: 'pending',
+                      cancelledAt: Date.now(),
+                    }
+              );
             }
-            return next;
+            return additions.length > 0 ? [...additions, ...prev] : prev;
           });
           setSelectedUsernames((prev) => {
             const next = new Set(prev);
@@ -105,12 +156,13 @@ export default function App() {
     window.addEventListener('message', handleExtMessage);
     window.postMessage({ source: 'ig-tracker-app', type: 'IG_EXT_PING' }, '*');
     return () => window.removeEventListener('message', handleExtMessage);
-  }, []);
+  }, [data.pendingRequests]);
 
   const hasAnyData =
     data.pendingRequests.length > 0 ||
     data.following.length > 0 ||
-    data.followers.length > 0;
+    data.followers.length > 0 ||
+    cancelledProfiles.length > 0;
 
   const activePending = useMemo(
     () =>
@@ -120,13 +172,7 @@ export default function App() {
     [data.pendingRequests, cancelledUsernames]
   );
 
-  const cancelledList = useMemo(
-    () =>
-      data.pendingRequests.filter((p) =>
-        cancelledUsernames.has(p.username.toLowerCase())
-      ),
-    [data.pendingRequests, cancelledUsernames]
-  );
+  const cancelledList = cancelledProfiles;
 
   const currentList = useMemo(() => {
     let list = [];
@@ -207,7 +253,6 @@ export default function App() {
         followers: result.followers,
         notFollowingBack: result.notFollowingBack,
       });
-      setCancelledUsernames(new Set());
       setSelectedUsernames(new Set());
       setActiveTab(result.pendingRequests.length > 0 ? 'pending' : 'following');
       setStatusMsg(
@@ -229,7 +274,6 @@ export default function App() {
       followers: result.followers,
       notFollowingBack: result.notFollowingBack,
     });
-    setCancelledUsernames(new Set());
     setSelectedUsernames(new Set());
     setActiveTab('pending');
     setStatusMsg('Loaded sample Instagram export data.');
@@ -242,12 +286,14 @@ export default function App() {
       followers: [],
       notFollowingBack: [],
     });
-    setCancelledUsernames(new Set());
     setSelectedUsernames(new Set());
     setSearchQuery('');
-    setStatusMsg('');
+    setStatusMsg('Cleared uploaded JSON. Your cancelled list is preserved.');
     setErrorMsg('');
     localStorage.removeItem(STORAGE_KEY);
+    if (cancelledProfiles.length > 0) {
+      setActiveTab('cancelled');
+    }
   };
 
   const toggleSelect = (username) => {
@@ -308,12 +354,12 @@ export default function App() {
       });
     }
 
-    setCancelledUsernames((prev) => {
-      const next = new Set(prev);
-      for (const p of cancelModalProfiles) {
-        next.add(p.username.toLowerCase());
-      }
-      return next;
+    setCancelledProfiles((prev) => {
+      const existing = new Set(prev.map((p) => p.username.toLowerCase()));
+      const additions = cancelModalProfiles
+        .filter((p) => !existing.has(p.username.toLowerCase()))
+        .map((p) => ({ ...p, cancelledAt: Date.now() }));
+      return additions.length > 0 ? [...additions, ...prev] : prev;
     });
 
     setSelectedUsernames((prev) => {
@@ -353,11 +399,9 @@ export default function App() {
 
   const restoreProfile = (username) => {
     const key = username.toLowerCase();
-    setCancelledUsernames((prev) => {
-      const next = new Set(prev);
-      next.delete(key);
-      return next;
-    });
+    setCancelledProfiles((prev) =>
+      prev.filter((p) => p.username.toLowerCase() !== key)
+    );
   };
 
   return (
