@@ -76,7 +76,13 @@ export default function App() {
   );
   const [activeTab, setActiveTab] = useState('pending');
   const [searchQuery, setSearchQuery] = useState('');
-  const [dateFilter, setDateFilter] = useState('');
+  const [dateFilter, setDateFilter] = useState(() => {
+    try {
+      return localStorage.getItem('ig_follow_tracker_date_v1') || '';
+    } catch {
+      return '';
+    }
+  });
   const [sortBy, setSortBy] = useState(() => {
     try {
       return localStorage.getItem('ig_follow_tracker_sort_v1') || 'newest';
@@ -85,7 +91,6 @@ export default function App() {
     }
   });
   const [selectedUsernames, setSelectedUsernames] = useState(() => new Set());
-  const [useAppDeepLink, setUseAppDeepLink] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
@@ -103,6 +108,18 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [sortBy]);
+
+  useEffect(() => {
+    try {
+      if (dateFilter) {
+        localStorage.setItem('ig_follow_tracker_date_v1', dateFilter);
+      } else {
+        localStorage.removeItem('ig_follow_tracker_date_v1');
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [dateFilter]);
 
   useEffect(() => {
     try {
@@ -379,8 +396,7 @@ export default function App() {
     }
   };
 
-  const getProfileUrl = (profile) =>
-    useAppDeepLink ? profile.appUrl : profile.webUrl;
+  const getProfileUrl = (profile) => profile.webUrl;
 
   const openCancelModal = () => {
     const selected = activePending.filter((p) =>
@@ -633,15 +649,6 @@ export default function App() {
             </div>
 
             <div className="toolbar-right">
-              <label className="toggle-label" title="Use instagram:// deep link instead of https://www.instagram.com">
-                <input
-                  type="checkbox"
-                  checked={useAppDeepLink}
-                  onChange={(e) => setUseAppDeepLink(e.target.checked)}
-                />
-                Force App URI (instagram://)
-              </label>
-
               <div className="date-filter-wrap">
                 <input
                   type="date"
