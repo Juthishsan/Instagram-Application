@@ -60,11 +60,24 @@ function normalizeItems(items, sourceCategory) {
       const fields = {};
       for (const lv of entry.label_values) {
         if (lv?.label) {
-          fields[lv.label.toLowerCase()] = lv.value ?? '';
+          fields[lv.label.toLowerCase()] = lv.value ?? lv.href ?? '';
         }
       }
 
-      const username = (fields.username || '').trim().replace(/^@/, '');
+      let username = (
+        fields.username ||
+        fields.handle ||
+        fields['user name'] ||
+        entry?.title ||
+        ''
+      )
+        .trim()
+        .replace(/^@/, '');
+
+      if (!username && (fields.url || fields.href)) {
+        username = extractUsername(entry, { href: fields.url || fields.href }) || '';
+      }
+
       if (username && !seen.has(username.toLowerCase())) {
         seen.add(username.toLowerCase());
         const timestamp = typeof entry?.timestamp === 'number' ? entry.timestamp : null;
@@ -122,17 +135,20 @@ function normalizeItems(items, sourceCategory) {
 }
 
 /**
- * Parses one or more Instagram JSON files and extracts pending follow requests.
+ * Parses one or more Instagram JSON files and extracts pending follow requests,
+ * followers, following, and accounts not following back.
  */
 export function parseInstagramFiles(filesData) {
   const pendingMap = new Map();
+  const followingMap = new Map();
+  const followersMap = new Map();
   const unrecognizedFiles = [];
 
-  const addAll = (list) => {
+  const addAll = (targetMap, list) => {
     for (const item of list) {
       const key = item.username.toLowerCase();
-      if (!pendingMap.has(key)) {
-        pendingMap.set(key, item);
+      if (!targetMap.has(key)) {
+        targetMap.set(key, item);
       }
     }
   };
@@ -146,13 +162,21 @@ export function parseInstagramFiles(filesData) {
         baseName.includes('pending_follow_requests') ||
         baseName.includes("follow_requests_you've_sent") ||
         baseName.includes('follow_requests_sent');
+      const isFollowersName = /^followers([_-]?\d+)?\.json$/.test(baseName);
+      const isFollowingName = /^following([_-]?\d+)?\.json$/.test(baseName);
 
-      if (isPendingName) {
-        addAll(normalizeItems(data, 'pending'));
+      if (isFollowersName) {
+        addAll(followersMap, normalizeItems(data, 'followers'));
+        matchedAnyKey = true;
+      } else if (isFollowingName) {
+        addAll(followingMap, normalizeItems(data, 'following'));
+        matchedAnyKey = true;
+      } else if (isPendingName) {
+        addAll(pendingMap, normalizeItems(data, 'pending'));
         matchedAnyKey = true;
       } else if (!fromZip && filesData.length === 1) {
         // Allow a single manually uploaded custom-named JSON array as pending
-        addAll(normalizeItems(data, 'pending'));
+        addAll(pendingMap, normalizeItems(data, 'pending'));
         matchedAnyKey = true;
       }
     } else if (data && typeof data === 'object') {
@@ -164,9 +188,19 @@ export function parseInstagramFiles(filesData) {
       ];
       for (const key of pendingKeys) {
         if (Array.isArray(data[key])) {
-          addAll(normalizeItems(data[key], 'pending'));
+          addAll(pendingMap, normalizeItems(data[key], 'pending'));
           matchedAnyKey = true;
         }
+      }
+
+      if (Array.isArray(data.relationships_following)) {
+        addAll(followingMap, normalizeItems(data.relationships_following, 'following'));
+        matchedAnyKey = true;
+      }
+
+      if (Array.isArray(data.relationships_followers)) {
+        addAll(followersMap, normalizeItems(data.relationships_followers, 'followers'));
+        matchedAnyKey = true;
       }
 
       if (!matchedAnyKey) {
@@ -177,7 +211,13 @@ export function parseInstagramFiles(filesData) {
             (lowerKey.includes('request') || lowerKey.includes('pending')) &&
             !lowerKey.includes('received')
           ) {
-            addAll(normalizeItems(arr, 'pending'));
+            addAll(pendingMap, normalizeItems(arr, 'pending'));
+            matchedAnyKey = true;
+          } else if (lowerKey.includes('following')) {
+            addAll(followingMap, normalizeItems(arr, 'following'));
+            matchedAnyKey = true;
+          } else if (lowerKey.includes('follower')) {
+            addAll(followersMap, normalizeItems(arr, 'followers'));
             matchedAnyKey = true;
           }
         }
@@ -189,8 +229,20 @@ export function parseInstagramFiles(filesData) {
     }
   }
 
+  const followers = Array.from(followersMap.values());
+  const following = Array.from(followingMap.values());
+  const pendingRequests = Array.from(pendingMap.values());
+
+  const followerSet = new Set(followers.map((f) => f.username.toLowerCase()));
+  const notFollowingBack = following.filter(
+    (f) => !followerSet.has(f.username.toLowerCase())
+  );
+
   return {
-    pendingRequests: Array.from(pendingMap.values()),
+    pendingRequests,
+    notFollowingBack,
+    followersCount: followers.length,
+    followingCount: following.length,
     unrecognizedFiles,
   };
 }

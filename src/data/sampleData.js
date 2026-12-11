@@ -56,4 +56,44 @@ export const SAMPLE_INSTAGRAM_DATA = {
       ],
     },
   ],
+  relationships_followers: [
+    {
+      string_list_data: [
+        {
+          href: 'https://www.instagram.com/sarah.codes',
+          value: 'sarah.codes',
+          timestamp: 1731000000,
+        },
+      ],
+    },
+  ],
+  relationships_following: [
+    {
+      title: 'sarah.codes',
+      string_list_data: [
+        {
+          href: 'https://www.instagram.com/sarah.codes',
+          timestamp: 1731000000,
+        },
+      ],
+    },
+    {
+      title: 'urban_sketchers',
+      string_list_data: [
+        {
+          href: 'https://www.instagram.com/urban_sketchers',
+          timestamp: 1727000000,
+        },
+      ],
+    },
+    {
+      title: 'studio.horizon',
+      string_list_data: [
+        {
+          href: 'https://www.instagram.com/studio.horizon',
+          timestamp: 1725000000,
+        },
+      ],
+    },
+  ],
 };

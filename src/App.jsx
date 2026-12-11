@@ -63,9 +63,15 @@ export default function App() {
   const saved = useMemo(() => loadSavedState(), []);
 
   const [data, setData] = useState(
-    saved?.data || {
-      pendingRequests: [],
-    }
+    saved?.data
+      ? {
+          pendingRequests: saved.data.pendingRequests || [],
+          notFollowingBack: saved.data.notFollowingBack || [],
+        }
+      : {
+          pendingRequests: [],
+          notFollowingBack: [],
+        }
   );
   const [cancelledProfiles, setCancelledProfiles] = useState(() =>
     loadSavedCancelled(saved)
@@ -198,8 +204,11 @@ export default function App() {
     return () => window.removeEventListener('message', handleExtMessage);
   }, [data.pendingRequests]);
 
+  const notFollowingBackList = data.notFollowingBack || [];
+
   const hasAnyData =
     data.pendingRequests.length > 0 ||
+    notFollowingBackList.length > 0 ||
     cancelledProfiles.length > 0;
 
   const activePending = useMemo(
@@ -213,7 +222,9 @@ export default function App() {
   const cancelledList = cancelledProfiles;
 
   const currentList = useMemo(() => {
-    const list = activeTab === 'cancelled' ? cancelledList : activePending;
+    let list = activePending;
+    if (activeTab === 'cancelled') list = cancelledList;
+    else if (activeTab === 'notFollowingBack') list = notFollowingBackList;
 
     const q = searchQuery.trim().toLowerCase();
     const filteredBySearch = q
@@ -239,7 +250,7 @@ export default function App() {
       }
       return (b.timestamp || 0) - (a.timestamp || 0);
     });
-  }, [activeTab, activePending, cancelledList, searchQuery, dateFilter, sortBy]);
+  }, [activeTab, activePending, cancelledList, notFollowingBackList, searchQuery, dateFilter, sortBy]);
 
   const handleFiles = async (fileList) => {
     setErrorMsg('');
@@ -279,17 +290,19 @@ export default function App() {
             !entry.name.startsWith('__MACOSX/')
         );
 
-        const pendingEntries = jsonEntries.filter((entry) => {
+        const relevantEntries = jsonEntries.filter((entry) => {
           const baseName = (entry.name.split('/').pop() || '').toLowerCase();
           return (
             baseName.includes('pending_follow_requests') ||
             baseName.includes("follow_requests_you've_sent") ||
-            baseName.includes('follow_requests_sent')
+            baseName.includes('follow_requests_sent') ||
+            /^followers([_-]?\d+)?\.json$/.test(baseName) ||
+            /^following([_-]?\d+)?\.json$/.test(baseName)
           );
         });
 
         const entriesToParse =
-          pendingEntries.length > 0 ? pendingEntries : jsonEntries;
+          relevantEntries.length > 0 ? relevantEntries : jsonEntries;
 
         for (const entry of entriesToParse) {
           try {
@@ -313,21 +326,34 @@ export default function App() {
 
       const result = parseInstagramFiles(parsedFiles);
 
-      if (result.pendingRequests.length === 0) {
+      if (
+        result.pendingRequests.length === 0 &&
+        result.notFollowingBack.length === 0 &&
+        result.followingCount === 0 &&
+        result.followersCount === 0
+      ) {
         setErrorMsg(
-          'No pending follow request entries were found in the uploaded file(s).'
+          'No pending follow request, follower, or following entries were found in the uploaded file(s).'
         );
         return;
       }
 
       setData({
         pendingRequests: result.pendingRequests,
+        notFollowingBack: result.notFollowingBack,
       });
       setSelectedUsernames(new Set());
-      setActiveTab('pending');
-      setStatusMsg(
-        `Loaded ${result.pendingRequests.length} pending follow requests.`
+      setActiveTab(
+        result.pendingRequests.length > 0 ? 'pending' : 'notFollowingBack'
       );
+      setStatusMsg(
+        `Loaded ${result.pendingRequests.length} pending requests · ${result.followersCount} followers · ${result.followingCount} following · ${result.notFollowingBack.length} not following back.`
+      );
+      if (result.followingCount > 0 && result.followersCount === 0) {
+        setErrorMsg(
+          'Following list was loaded, but 0 followers were found. Make sure your followers JSON file (e.g. followers_1.json) is included so Not Following Back can be compared accurately.'
+        );
+      }
     } catch (err) {
       setErrorMsg(`Failed to parse JSON file: ${err.message}`);
     }
@@ -340,15 +366,17 @@ export default function App() {
     ]);
     setData({
       pendingRequests: result.pendingRequests,
+      notFollowingBack: result.notFollowingBack,
     });
     setSelectedUsernames(new Set());
     setActiveTab('pending');
-    setStatusMsg('Loaded sample pending follow requests.');
+    setStatusMsg('Loaded sample Instagram export data.');
   };
 
   const handleClearData = () => {
     setData({
       pendingRequests: [],
+      notFollowingBack: [],
     });
     setSelectedUsernames(new Set());
     setSearchQuery('');
@@ -634,6 +662,13 @@ export default function App() {
             >
               <div className="stat-label">Cancelled</div>
               <div className="stat-value">{cancelledList.length}</div>
+            </button>
+            <button
+              className={`stat-card ${activeTab === 'notFollowingBack' ? 'active' : ''}`}
+              onClick={() => setActiveTab('notFollowingBack')}
+            >
+              <div className="stat-label">Not Following Back</div>
+              <div className="stat-value">{notFollowingBackList.length}</div>
             </button>
           </section>
 
